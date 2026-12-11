@@ -3,6 +3,9 @@ import { IS_ELECTRON } from '../../../../app.constants';
 import { TaskAttachmentType } from '../task-attachment.model';
 import { SnackService } from '../../../../core/snack/snack.service';
 import { T } from '../../../../t.const';
+import {
+  isExternalUrlSchemeAllowed,
+} from '../../../../../../electron/shared-with-frontend/is-external-url-allowed';
 
 @Directive({ selector: '[taskAttachmentLink]' })
 export class TaskAttachmentLinkDirective {
@@ -48,12 +51,13 @@ export class TaskAttachmentLinkDirective {
         });
       }
     } else if (this.type() === 'LINK') {
+      ev.preventDefault();
       this._openExternalUrl(href);
     }
   }
 
   private _isLocalFileUrl(url: string): boolean {
-    return url.toLowerCase().startsWith('file://');
+    return /^\s*file:/i.test(url);
   }
 
   private _openExternalUrl(rawUrl: string): void {
@@ -68,8 +72,8 @@ export class TaskAttachmentLinkDirective {
 
     if (IS_ELECTRON) {
       window.ea.openExternalUrl(url);
-    } else {
-      const win = window.open(url, '_blank');
+    } else if (isExternalUrlSchemeAllowed(url)) {
+      const win = window.open(url, '_blank', 'noopener,noreferrer');
       if (win) {
         win.focus();
       }

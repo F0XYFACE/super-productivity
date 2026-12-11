@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { SnackService } from '../../../../core/snack/snack.service';
@@ -10,7 +10,7 @@ import { TaskAttachmentLinkDirective } from './task-attachment-link.directive';
   template: `
     <a
       taskAttachmentLink
-      [href]="href"
+      [href]="href()"
       [type]="type"
     >
       Open
@@ -19,7 +19,7 @@ import { TaskAttachmentLinkDirective } from './task-attachment-link.directive';
   imports: [TaskAttachmentLinkDirective],
 })
 class TestHostComponent {
-  href = 'https://example.com';
+  readonly href = signal('https://example.com');
   type: TaskAttachmentType = 'LINK';
 }
 
@@ -38,9 +38,10 @@ describe('TaskAttachmentLinkDirective', () => {
     fixture = TestBed.createComponent(TestHostComponent);
   });
 
-  it('should block local file urls outside electron', () => {
-    fixture.componentInstance.href =
-      'file://c:/Users/Youss/AppData/Roaming/superProductivity/clipboard-images/test.png';
+  it('should block local file url variants outside electron', () => {
+    fixture.componentInstance.href.set(
+      ' \tFiLe:/c:/Users/Youss/AppData/Roaming/superProductivity/clipboard-images/test.png',
+    );
     fixture.detectChanges();
     spyOn(window, 'open');
 
@@ -59,7 +60,7 @@ describe('TaskAttachmentLinkDirective', () => {
   });
 
   it('should block local file urls before browser navigation for image attachments', () => {
-    fixture.componentInstance.href = 'file:///home/user/clipboard-images/test.png';
+    fixture.componentInstance.href.set('file:///home/user/clipboard-images/test.png');
     fixture.componentInstance.type = 'IMG';
     fixture.detectChanges();
     spyOn(window, 'open');
@@ -78,18 +79,63 @@ describe('TaskAttachmentLinkDirective', () => {
     });
   });
 
-  it('should keep opening regular links outside electron', () => {
+  it('should block unsafe link urls before browser navigation', () => {
+    const open = spyOn(window, 'open').and.returnValue(null);
+    const unsafeUrls = [
+      'javascript:alert(1)',
+      'JaVaScRiPt:alert(1)',
+      'java\nscript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'blob:https://example.com/1234',
+      'not a url',
+    ];
     fixture.detectChanges();
-    spyOn(window, 'open').and.returnValue(null);
 
     const link = fixture.debugElement.query(By.css('a'))
       .nativeElement as HTMLAnchorElement;
-    const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
 
-    link.dispatchEvent(ev);
+    unsafeUrls.forEach((url) => {
+      fixture.componentInstance.href.set(url);
+      fixture.detectChanges();
+      const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
 
-    expect(ev.defaultPrevented).toBeFalse();
-    expect(window.open).toHaveBeenCalledWith('https://example.com', '_blank');
+      link.dispatchEvent(ev);
+
+      expect(ev.defaultPrevented).withContext(url).toBeTrue();
+    });
+
+    expect(open).not.toHaveBeenCalled();
+    expect(snackService.open).not.toHaveBeenCalled();
+  });
+
+  it('should keep opening allowed links outside electron with opener isolation', () => {
+    const open = spyOn(window, 'open').and.returnValue(null);
+    const allowedUrls = [
+      'http://example.com',
+      'https://example.com/path?q=1',
+      'mailto:user@example.com',
+      'obsidian://open?vault=TestVault&file=TestNote',
+      'notion://www.notion.so/0123456789abcdef0123456789abcdef',
+    ];
+    fixture.detectChanges();
+
+    const link = fixture.debugElement.query(By.css('a'))
+      .nativeElement as HTMLAnchorElement;
+
+    allowedUrls.forEach((url) => {
+      fixture.componentInstance.href.set(url);
+      fixture.detectChanges();
+      const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
+
+      link.dispatchEvent(ev);
+
+      expect(ev.defaultPrevented).withContext(url).toBeTrue();
+      expect(open)
+        .withContext(url)
+        .toHaveBeenCalledOnceWith(url, '_blank', 'noopener,noreferrer');
+      open.calls.reset();
+    });
+
     expect(snackService.open).not.toHaveBeenCalled();
   });
 });
